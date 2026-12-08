@@ -46,6 +46,8 @@ Calendar.MONTH_NAMES = [
 
 Calendar.TODAY = "Today";
 
+Calendar.KEYBOARD_HINT = 'Arrow keys to navigate. Space to select. Enter to select and close. Escape to close and keep your selection.';
+
 Calendar.SHORT_MONTH_NAMES = [
   'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov',
   'Dec' 
@@ -69,7 +71,7 @@ Calendar._checkCalendar = function(event) {
     return false;      
   }
   if (Element.descendantOf(Event.element(event), window._popupCalendar.container)){
-    return;      
+    return;
   }
 
   // Don't close the calendar if event target is trigger element
@@ -92,159 +94,6 @@ Calendar._checkCalendar = function(event) {
 //------------------------------------------------------------------------------
 // Event Handlers
 //------------------------------------------------------------------------------
-
-Calendar.handleMouseDownEvent = function(event)
-{
-  Event.observe(document, 'mouseup', Calendar.handleMouseUpEvent);
-  Event.stop(event);
-};
-
-// XXX I am not happy with how clicks of different actions are handled. Need to
-// clean this up!
-Calendar.handleMouseUpEvent = function(event, key)
-{
-  var el = Event.element(event);
-  if (el.tagName === 'BUTTON' && el.dataset.date) {
-    el = el.closest('td');
-  }
-
-  var calendar  = el.calendar;
-  var isNewDate = false;
-
-  // If the element that was clicked on does not have an associated Calendar
-  // object, return as we have nothing to do.
-  if (!calendar) {
-      return false;
-  }
-
-  calendar.setTranslatedMonths(calendar.id);
-  calendar.shouldClose = false;
-
-  if(el.hasClassName("unselectable")) {
-    return false;
-  }
-
-  // Clicked on a day
-  if (typeof el.navAction == 'undefined')
-  {
-    if (calendar.currentDateElement) {
-      Element.removeClassName(calendar.currentDateElement, 'selected');
-      calendar.currentDateElement.setAttribute('tabindex', -1);
-      calendar.currentDateElement.setAttribute('aria-selected', false);
-      Element.addClassName(el, 'selected');
-      el.setAttribute('tabindex', 0);
-      el.setAttribute('aria-selected', true)
-      
-      calendar.shouldClose = (calendar.currentDateElement == el);
-      if (!calendar.shouldClose) {
-        calendar.currentDateElement = el;
-      }
-    }
-    calendar.date.setDateOnly(el.date);
-    isNewDate = true;
-    calendar.shouldClose = !el.hasClassName('otherDay');
-    var isOtherMonth     = !calendar.shouldClose;
-    if (isOtherMonth) {
-      calendar.update(calendar.date);
-    }
-
-    if (calendar.triggerElement && key === 'Enter') {
-      calendar.triggerElement.focus();
-    }
-  }
-
-  // Clicked on an action button
-  else
-  {
-    var date = new Date(calendar.date);
-
-    if (el.navAction == Calendar.NAV_TODAY){
-      date.setDateOnly(new Date());        
-    }
-
-    // focus action button when clicked
-    if (el && isNewDate) {
-      setTimeout(function() { el.focus(); }, 0);
-    }
-    
-    var year = date.getFullYear();
-    var mon = date.getMonth();
-    function setMonth(m) {
-      var day = date.getDate();
-      var max = date.getMonthDays(m);
-      if (day > max) {
-          date.setDate(max);
-      }
-      date.setMonth(m);
-    }
-    switch (el.navAction) {
-
-      // Previous Year
-      case Calendar.NAV_PREVIOUS_YEAR:
-        if (year > calendar.minYear){
-          date.setFullYear(year - 1);            
-        }
-        break;
-
-      // Previous Month
-      case Calendar.NAV_PREVIOUS_MONTH:
-        if (mon > 0) {
-          setMonth(mon - 1);
-        }
-        else if (year-- > calendar.minYear) {
-          date.setFullYear(year);
-          setMonth(11);
-        }
-        break;
-
-      // Today
-      case Calendar.NAV_TODAY:
-        break;
-
-      // Next Month
-      case Calendar.NAV_NEXT_MONTH:
-        if (mon < 11) {
-          setMonth(mon + 1);
-        }
-        else if (year < calendar.maxYear) {
-          date.setFullYear(year + 1);
-          setMonth(0);
-        }
-        break;
-
-      // Next Year
-      case Calendar.NAV_NEXT_YEAR:
-        if (year < calendar.maxYear){
-          date.setFullYear(year + 1);            
-        }
-        break;
-
-    }
-
-    if (!date.equalsTo(calendar.date)) {
-      calendar.setDate(date);
-      isNewDate = true;
-    } else if (el.navAction === 0) {
-      isNewDate = (calendar.shouldClose = true);
-    }
-
-    calendar.checkPastAndFuture();
-
-  }
-
-  if (isNewDate) {
-      event && calendar.callSelectHandler();
-  }
-
-  if (calendar.shouldClose && key !== ' ') {
-    event && calendar.callCloseHandler();
-  }
-
-  Event.stopObserving(document, 'mouseup', Calendar.handleMouseUpEvent);
-
-  return Event.stop(event);
-};
-
 Calendar.defaultSelectHandler = function(calendar)
 {
   if (!calendar.dateField) {
@@ -262,11 +111,6 @@ Calendar.defaultSelectHandler = function(calendar)
   if (typeof calendar.dateField.onchange == 'function'){
     calendar.dateField.onchange();
   }
-
-  // Call the close handler, if necessary
-  if (calendar.shouldClose) {
-      calendar.callCloseHandler();
-  }
 };
 
 Calendar.defaultCloseHandler = function(calendar)
@@ -274,69 +118,167 @@ Calendar.defaultCloseHandler = function(calendar)
   calendar.hide();
 };
 
-function handlePopupUI(calendar, style) {
-  var month = '', year = '';
-  var container = calendar.container;
-  var title = container.querySelector('.title');
-  var nextYear = container.querySelector('.nextYear');
-  var prevYear = container.querySelector('.previousYear');
-  var nextMonth = container.querySelector('.nextMonth');
-  var prevMonth = container.querySelector('.previousMonth');
+/**
+ * Screen readers can move focus between days on their own (VoiceOver with VO+arrows), so the
+ * calendar follows the focused day rather than the last day it moved focus to. The committed
+ * selection is left alone.
+ *
+ * Static rather than top-level: this file is concatenated into jotform.forms.js as a classic
+ * script, so a top-level function would become a window global on every form page.
+ */
+Calendar.trackFocusedDay = (calendar, cell) => {
+  if (!cell.dayButton) return;
 
-  if (style) {
-    calendar.container.style.width = style.width + 'px';
+  if (calendar.currentDateElement !== cell) {
+    calendar.currentDateElement?.classList.remove('selected');
+    calendar.currentDateElement = cell;
   }
+  cell.classList.add('selected');
+  calendar.setFocusedDay(cell.dayButton);
+
+  // Adjacent-month days only become the shown date once picked, which redraws the grid.
+  const isShownMonth = cell.date.getMonth() === calendar.date.getMonth()
+    && cell.date.getFullYear() === calendar.date.getFullYear();
+  if (isShownMonth) calendar.date.setDate(cell.date.getDate());
+};
+
+function handlePopupUI(calendar, style) {
+  const month = Calendar.MONTH_NAMES[calendar.date.getMonth()];
+  const year = calendar.date.getFullYear();
+  const container = calendar.container;
+  const title = container.querySelector('.title');
+  const nextYear = container.querySelector('.nextYear');
+  const prevYear = container.querySelector('.previousYear');
+  const nextMonth = container.querySelector('.nextMonth');
+  const prevMonth = container.querySelector('.previousMonth');
+
+  if (style) calendar.container.style.width = style.width + 'px';
 
   if (title && nextYear && nextMonth && prevYear && prevMonth) {
-    var dateArray = title.textContent.split(' ');
-    month = dateArray.slice(0, dateArray.length - 1).join(' ');
-    year = dateArray[dateArray.length - 1];
+    let header = container.querySelector('.calendar-new-header');
 
-    var newHeader = container.querySelector('.calendar-new-header');
-    if (!newHeader) {
+    if (!header) {
       title.style.display = 'none';
-      newHeader = document.createElement('tr');
-      newHeader.classList.add('calendar-new-header');
-      title.parentNode.insertAdjacentElement('beforebegin', newHeader);
-    }
-
-    var calendarNewMonth = newHeader.querySelector('.calendar-new-month[aria-live="polite"]');
-    var calendarNewYear = newHeader.querySelector('.calendar-new-year[aria-live="polite"]');
-      if (calendarNewMonth && calendarNewYear) {
-        calendarNewMonth.querySelector('.calendar-new-month-text').innerHTML = month;
-        calendarNewYear.querySelector('.calendar-new-year-text').innerHTML = year;
+      header = document.createElement('div');
+      header.classList.add('calendar-new-header');
+      // Theme CSS still sets display: table-row from when this was a <tr>
+      // in thead. Outside the table that collapses the 48px nav row.
+      header.style.display = 'block';
+      header.style.position = 'relative';
+      header.style.height = '48px';
+      const table = calendar.table || container.querySelector('table');
+      if (table && table.parentNode === container) {
+        container.insertBefore(header, table);
       } else {
-      var newHeaderTh = document.createElement('th');
-      newHeaderTh.setAttribute('style', 'background-color: transparent !important; color: inherit; font-size: 16px; font-weight: 500;');
-      newHeaderTh.classList.add('calendar-new-month');
-      newHeaderTh.setAttribute('aria-live', 'polite');
-      newHeaderTh.innerHTML = '<span class="calendar-new-month-text">'+month+'</span>';
-      newHeader.appendChild(newHeaderTh);
-      newHeaderTh = document.createElement('th');
-      newHeaderTh.setAttribute('style', 'background-color: transparent !important; color: inherit; font-size: 16px; font-weight: 500;');
-      newHeaderTh.classList.add('calendar-new-year');
-      newHeaderTh.setAttribute('aria-live', 'polite');
-      newHeaderTh.innerHTML = '<span class="calendar-new-year-text">'+year+'</span>';
-      newHeader.appendChild(newHeaderTh);
-
-      calendarNewMonth = newHeader.querySelector('.calendar-new-month');
-      calendarNewYear = newHeader.querySelector('.calendar-new-year');
-      nextMonth.setAttribute('aria-label', 'Next Month')
-      prevMonth.setAttribute('aria-label', 'Previous Month')
-      nextYear.setAttribute('aria-label', 'Next Year')
-      prevYear.setAttribute('aria-label', 'Previous Year')
-      calendarNewMonth.appendChild(prevMonth);
-      calendarNewMonth.appendChild(nextMonth);
-      calendarNewYear.appendChild(prevYear);
-      calendarNewYear.appendChild(nextYear);
-
-      container.querySelector('.calendar-temporary').remove();
+        container.insertAdjacentElement('afterbegin', header);
+      }
     }
-    
-    if (calendar.triggerElement && calendar.triggerInputElement) {
-      var dateValue = new Date(calendar.triggerInputElement.value);
-      var ariaLabelDate = !isNaN(dateValue) ? 'Change date, ' + dateValue.toLocaleDateString('en-US', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' }) : 'Choose Date'
-      calendar.triggerElement.setAttribute('aria-label', ariaLabelDate);
+
+    const calendarNewMonth = header.querySelector('.calendar-new-month');
+    const calendarNewYear = header.querySelector('.calendar-new-year');
+
+    if (calendarNewMonth && calendarNewYear) {
+      if (calendar.enableDateFieldSelectInputs) {
+        calendarNewMonth.querySelector('select.calendar-month-select').value = month;
+        calendarNewYear.querySelector('select.calendar-year-select').value = year;
+      } else {
+        // These are live regions; rewriting unchanged text re-announces it after every selection.
+        const monthText = calendarNewMonth.querySelector('.calendar-new-month-text');
+        const yearText = calendarNewYear.querySelector('.calendar-new-year-text');
+        if (monthText.textContent !== month) monthText.textContent = month;
+        if (yearText.textContent !== String(year)) yearText.textContent = year;
+      }
+    } else {
+      // Helper function to create popup header elements
+      function createSelectHeader({
+        name,
+        value,
+        label,
+        options,
+        onChange
+      }) {
+        const id = (calendar.dateField && calendar.dateField.id)
+          ? calendar.dateField.id.replace('year_', '')
+          : '';
+        const cell = document.createElement('div');
+        cell.setAttribute('style', 'background-color: transparent !important;font-size: 16px; font-weight: 500;');
+        cell.classList.add(`calendar-new-${name}`);
+
+        // month and year select inputs disabled > return a static text header instead
+        if (!calendar.enableDateFieldSelectInputs) {
+          // The prev/next buttons are appended to this cell, so only the text is live.
+          const text = document.createElement('span');
+          text.classList.add(`calendar-new-${name}-text`);
+          text.setAttribute('aria-live', 'polite');
+          text.textContent = value;
+          cell.appendChild(text);
+          return cell;
+        }
+
+        // Create select input with its own change handlers.
+        const select = document.createElement('select');
+        select.value = value;
+        select.setAttribute('id', `calendar-select-${name}-${id}`);
+        select.setAttribute('style', 'width: 100%; height: 100%; text-align: center;');
+        select.setAttribute('aria-label', label);
+        select.classList.add('unselectable', `calendar-${name}-select`);
+
+        select.append(...options);
+
+        select.addEventListener('change', function onSelectChange() {
+          onChange(select.value);
+          calendar.update(calendar.date);
+          calendar.checkPastAndFuture();
+          calendar.callSelectHandler();
+        });
+
+        cell.appendChild(select);
+
+        return cell;
+      }
+
+      // Build month select inputs
+      const monthCell = createSelectHeader({
+        name: 'month',
+        value: month,
+        label: 'Month',
+        options: Calendar.MONTH_NAMES.map(m => {
+          const opt = document.createElement('option');
+          opt.value = m;
+          opt.textContent = m;
+          return opt;
+        }),
+        onChange: value => calendar.date.setMonth(Calendar.MONTH_NAMES.indexOf(value))
+      });
+
+      const optionElements = [];
+
+      for (let y = calendar.minYear; y <= calendar.maxYear; y++) {
+        const opt = document.createElement('option');
+        opt.value = y;
+        opt.textContent = y;
+        optionElements.push(opt);
+      }
+
+      // Build year select inputs
+      const yearCell = createSelectHeader({
+        name: 'year',
+        value: year,
+        label: 'Year',
+        options: optionElements,
+        onChange: value => calendar.date.setFullYear(value)
+      });
+
+      // Append next/previous arrow buttons
+      monthCell.append(nextMonth, prevMonth);
+      yearCell.append(nextYear, prevYear);
+
+      header.append(monthCell, yearCell);
+
+      const temporaryHeader = container.querySelector('.calendar-temporary');
+      if (temporaryHeader) {
+        temporaryHeader.remove();
+      }
     }
   }
 }
@@ -431,6 +373,7 @@ Calendar.setup = function(params)
       calendar.triggerElement = triggerElement;
       calendar.triggerInputElement = triggerInputElement;
     }
+    calendar.enableDateFieldSelectInputs = params.enableDateFieldSelectInputs;
     calendar.limits = params.limits;
     if(calendar.limits) {
       calendar.fixCustomLimits();
@@ -485,7 +428,10 @@ Calendar.setup = function(params)
     
     triggerElement.addEventListener('keydown', (e) => {
       e.stopPropagation();
-      if (e.key === 'Enter' | e.key === ' ') {
+      if (e.key === 'Enter' || e.key === ' ') {
+        // Focus moves into the grid before the key's default action, which would
+        // otherwise activate the focused day and commit it.
+        e.preventDefault();
         triggerCalender(e);
       }
     });
@@ -497,6 +443,8 @@ Calendar.setup = function(params)
     }
   
     function triggerCalender (event) {
+      const isSpaceKey = event && event.key === ' ';
+      const isEnterKey = event && event.key === 'Enter';
       if(calendar.dateField && (
         calendar.dateField.disabled ||
         calendar.dateField.hasClassName('conditionallyDisabled')
@@ -506,7 +454,8 @@ Calendar.setup = function(params)
 
       if (isNewTheme) {
         // if calendar is already opened, close it
-        if (calendar.container.style.display !== 'none') {
+        // prevent closing the calendar if the user is pressing 'space' or 'enter' key
+        if (calendar.container.style.display !== 'none' && (!isSpaceKey && !isEnterKey)) {
           calendar.callCloseHandler();
           return;
         }
@@ -524,10 +473,9 @@ Calendar.setup = function(params)
           }
           calendar.showAtElement(targetElem.querySelector('span input'));
         }
-        if (!autoCalendar) {
-          var selectedDate = calendar.container.querySelector('td.selected button');
-          selectedDate.setAttribute('tabindex', 0);
-          selectedDate.focus();
+        // focus to selected date for keyboard navigation
+        if (!autoCalendar || isSpaceKey || isEnterKey) {
+          calendar.focusedDay?.focus();
         }
       } else {
         calendar.showAtElement(triggerElement);
@@ -551,24 +499,29 @@ Calendar.setup = function(params)
   }
 
   try {
-    var getDateFromField = function() {
+    const getDateFromField = function() {
       if(calendar.dateField.id) {
-        var id = calendar.dateField.id.replace("year_", "");
+        const id = calendar.dateField.id.replace("year_", "");
         if(!$('month_' + id)) return new Date();
         if (id) {
           calendar.id = id;
         }
-        var month = $('month_' + id) ? parseInt($('month_' + id).value)-1 : -1;
-        var day = $('day_' + id).value;
-        var year = $('year_' + id).value;
-        
-        if(month > -1 && day && day !== "" && year && year !== "") {
-          var dat = new Date(year, month, day, 0, 0, 0);
-          if(!calendar.date.equalsTo(dat)) {
-            calendar.date = dat;
+        const month = parseInt($('month_' + id).value, 10) - 1;
+        const day = $('day_' + id).value;
+        const year = $('year_' + id).value;
+
+        if (month > -1 && day && year) {
+          const date = new Date(year, month, day, 0, 0, 0);
+          calendar.selectedDate = new Date(date);
+          if (!calendar.date.equalsTo(date)) {
+            calendar.date = date;
             calendar.update(calendar.date);
+            return;
           }
+        } else {
+          calendar.selectedDate = null;
         }
+        calendar.syncSelection();
       }
     };
     getDateFromField();
@@ -607,14 +560,14 @@ Calendar.prototype = {
   dateFormat: '%Y-%m-%d',
 
   // Dates
-  date: new Date(),
-  currentDateElement: null,
+  date: new Date(),           // The date that the calendar is currently being displayed around
+  selectedDate: null,         // The committed date; arrow keys move `date` without changing it
+  focusedDay: null,           // Reference to the day grid element for the currently focused day
+  currentDateElement: null,   // Reference to the day grid element for the currently selected day that matches the date inputs value
+  dateField: null,            // Reference to the input element that the calendar is associated with
 
   // Status
-  shouldClose: false,
   isPopup: true,
-
-  dateField: null,
 
   startOnMonday: false,
 
@@ -625,6 +578,12 @@ Calendar.prototype = {
 
   initialize: function(parent, id)
   {
+    this.onContainerKeydown = this.onContainerKeydown.bind(this);
+    this.onContainerMouseDown = this.onContainerMouseDown.bind(this);
+    this.onDayClick = this.onDayClick.bind(this);
+    this.onDayKeydown = this.onDayKeydown.bind(this);
+    this.onNavigationClick = this.onNavigationClick.bind(this);
+
     if (parent){
       this.create($(parent), id);        
     }
@@ -680,20 +639,36 @@ Calendar.prototype = {
 
       const [_fullMatch, operator = '+', valueStr = "0"] = match;
       const daysCount = parseInt(valueStr, 10) || 0;
+      const direction = operator === '-' ? -1 : 1;
       const endDate = new Date();
+      endDate.setHours(12, 0, 0, 0);
 
-      let count = 0;
+      let count = daysCount;
+      let offset = daysCount;
+      if (daysCount > 0 && lim.countSelectedDaysOnly) {
+        const weekdays = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+        const daysPerWeek = weekdays.filter(day => lim.days && lim.days[day]).length;
+        if (!daysPerWeek) return '';
 
-      while (count < daysCount) {
+        // Leave the final selectable day for the loop below.
+        const fullWeeks = Math.floor((daysCount - 1) / daysPerWeek);
+        count = fullWeeks * daysPerWeek;
+        offset = fullWeeks * 7;
+      }
+
+      endDate.setDate(endDate.getDate() + direction * offset);
+      while (count < daysCount && !Number.isNaN(endDate.getTime())) {
         // Go to the next day, either back or forward depending on the operator
-        endDate.setDate(endDate.getDate() + (operator === '-' ? -1 : 1));
+        endDate.setDate(endDate.getDate() + direction);
 
         // Get the day of the week - Ensure the correct locale to match the lim.days
         const dayName = endDate.toLocaleDateString('en-US', { weekday: 'long' }).toLowerCase();
 
         // Count increments only if the day is selectable
-        if (!lim.countSelectedDaysOnly || lim.days[dayName]) count++;
+        if (lim.days[dayName]) count++;
       }
+
+      if (Number.isNaN(endDate.getTime())) return '';
 
       // Return the dateString as YYYY-MM-DD
       return endDate.getFullYear()+"-"+JotForm.addZeros(endDate.getMonth() + 1, 2)+"-"+JotForm.addZeros(endDate.getDate(), 2);
@@ -727,6 +702,8 @@ Calendar.prototype = {
 
   update: function(date)
   {
+    date = new Date(date);
+
     var calendar   = this;
     var today      = new Date();
     var thisYear   = today.getFullYear();
@@ -758,26 +735,19 @@ Calendar.prototype = {
         row.setAttribute('role', 'row');
         row.immediateDescendants().each(
           function(cell, j) {
-            var day            = date.getDate();
-            var dayOfWeek      = date.getDay();
-            var isCurrentMonth = (date.getMonth() == month);
-            var cellDate = new Date(date);
-            var daySpan = new Element('span');
-            daySpan.setAttribute('aria-hidden', true);
-            daySpan.update(day);
+            const day = date.getDate();
+            const dayOfWeek = date.getDay();
+            const isCurrentMonth = date.getMonth() === month;
+            const cellDate = new Date(date);
+            const button = cell.dayButton || calendar.createDayButton(cell);
 
-            var button = new Element('button', {
-              tabindex: -1,
-              role: 'button',
-              'aria-pressed': false,
-              'data-date': cellDate.toLocaleDateString("en-US"),
-              'aria-label': cellDate.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }),
-              style: 'pointer-events: none; padding: 0; border: none; background: none; cursor: pointer; color: inherit;',
-            });
-            button.addEventListener('focus', () => cell.addClassName('selected'));
-            button.addEventListener('blur', () => cell.removeClassName('selected'));
-            button.appendChild(daySpan);
-            cell.update(button);
+            button.firstChild.textContent = day;
+            button.dataset.date = cellDate.toLocaleDateString('en-US');
+            // The grid is named with the month and year, so days in it only carry their weekday and number.
+            // Leading and trailing days belong to the adjacent month, so they keep it.
+            const dayLabel = `${Calendar.DAY_NAMES[dayOfWeek]} ${day}`;
+            button.setAttribute('aria-label', isCurrentMonth ? dayLabel : `${dayLabel} ${Calendar.MONTH_NAMES[cellDate.getMonth()]}`);
+            button.removeAttribute('aria-current');
 
             // Reset classes on the cell
             cell.className = '';
@@ -795,9 +765,8 @@ Calendar.prototype = {
             // Ensure the current day is selected
             if (isCurrentMonth && day == dayOfMonth) {
               cell.addClassName('selected');
-              button.setAttribute('tabindex', 0);
-              button.setAttribute('aria-pressed', true);
-              cell.currentDateElement = button;
+              calendar.currentDateElement = cell;
+              calendar.setFocusedDay(button);
             }
             
             var allDays = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
@@ -933,6 +902,10 @@ Calendar.prototype = {
             if (date.getFullYear() == thisYear && date.getMonth() == thisMonth && day == thisDay){
               cell.addClassName('today');
               button.setAttribute('aria-current', 'date');
+              // iOS VoiceOver does not announce aria-current, so on mobile the
+              // state is only heard if it is part of the name as well.
+              // Calendar.TODAY is already translated by setNames().
+              button.setAttribute('aria-label', button.getAttribute('aria-label') + ', ' + Calendar.TODAY);
             }
 
             // Weekend
@@ -960,8 +933,121 @@ Calendar.prototype = {
       var titleYearElement = this.container.querySelector('.titleYear');
       if (titleYearElement) titleYearElement.innerText = this.date.getFullYear();
     }
+
+    if (this.table) {
+      this.table.setAttribute('aria-label', Calendar.MONTH_NAMES[month] + ' ' + this.date.getFullYear());
+    }
+
+    this.syncSelection();
   },
 
+  /**
+   * Day buttons persist across redraws. Replacing a focused button makes screen readers
+   * announce the lost focus and the re-focus as two separate moves.
+   */
+  createDayButton: function(cell) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.tabIndex = -1;
+    button.style.cssText = 'pointer-events: none; padding: 0; border: none; background: none; cursor: pointer; color: inherit;';
+
+    const dayNumber = document.createElement('span');
+    dayNumber.setAttribute('aria-hidden', 'true');
+    button.appendChild(dayNumber);
+
+    button.addEventListener('focus', () => {
+      Calendar.trackFocusedDay(this, cell);
+      if (this.describeNextFocus) {
+        this.describeNextFocus = false;
+        button.setAttribute('aria-describedby', this.keyboardHintId);
+      }
+    });
+    button.addEventListener('blur', () => {
+      cell.classList.remove('selected');
+      button.removeAttribute('aria-describedby');
+    });
+    button.addEventListener('keydown', this.onDayKeydown);
+
+    cell.textContent = '';
+    cell.appendChild(button);
+    cell.dayButton = button;
+    return button;
+  },
+
+  /**
+   * Describes the first day focused after each open, so the day names can stay short.
+   * VoiceOver does not read a description on the grid itself when a day takes focus.
+   * Hidden content still contributes to aria-describedby.
+   */
+  createKeyboardHint: function() {
+    Calendar.hintCount = (Calendar.hintCount || 0) + 1;
+
+    const hint = document.createElement('span');
+    hint.id = `calendar-keyboard-hint-${Calendar.hintCount}`;
+    hint.hidden = true;
+    hint.textContent = Calendar.KEYBOARD_HINT;
+
+    this.keyboardHintId = hint.id;
+    return hint;
+  },
+
+  /**
+   * Opening starts from the committed date, not wherever the arrow keys last left focus.
+   */
+  restoreSelectedDate: function() {
+    if (this.selectedDate && !this.isSelectedDate(this.date)) {
+      this.setDate(new Date(this.selectedDate));
+      this.checkPastAndFuture();
+    }
+  },
+
+  isSelectedDate: function(date) {
+    return !!this.selectedDate && !!date && date.toDateString() === this.selectedDate.toDateString();
+  },
+
+  /**
+   * Records the committed date. Pressed and selected only ever describe this date, never the focused one.
+   */
+  setSelectedDate: function(date) {
+    this.selectedDate = date ? new Date(date) : null;
+    this.syncSelection();
+  },
+
+  syncSelection: function() {
+    if (!this.container) return;
+
+    this.container.querySelectorAll('td[role="gridcell"]').forEach(cell => {
+      const isSelected = this.isSelectedDate(cell.date);
+      cell.setAttribute('aria-selected', String(isSelected));
+      cell.dayButton?.setAttribute('aria-pressed', String(isSelected));
+    });
+  },
+
+  /**
+   * Arrow, Home/End and Page keys move focus only. Inside the shown month this is a single
+   * focus move with no redraw; leaving it redraws the existing buttons in place first.
+   */
+  moveFocusToDate: function(targetDate) {
+    const isShownMonth = targetDate.getMonth() === this.date.getMonth()
+      && targetDate.getFullYear() === this.date.getFullYear();
+
+    if (isShownMonth) {
+      const cell = Array.from(this.container.querySelectorAll('td[role="gridcell"]'))
+        .find(td => td.date && td.date.toDateString() === targetDate.toDateString());
+
+      if (cell?.dayButton) {
+        // Focus first and track after; changing tabindex and classes before the move left
+        // VoiceOver silent on some days.
+        cell.dayButton.focus();
+        Calendar.trackFocusedDay(this, cell);
+        return;
+      }
+    }
+
+    this.setDate(targetDate);
+    this.checkPastAndFuture();
+    this.focusedDay?.focus();
+  },
   checkPastAndFuture: function() {
     
     var now = new Date();
@@ -1072,38 +1158,43 @@ Calendar.prototype = {
 
     var checkLegacyForm = document.querySelectorAll('.calendar.popup[data-version="v2"]');
     if (checkLegacyForm && checkLegacyForm.length > 0) {
-      this._drawButtonCell(row, '&#x00ab;<svg xmlns="http://www.w3.org/2000/svg" fill="currentColor" viewBox="0 0 24 24" class="w-32 h-32"><path fill-rule="evenodd" d="M4.293 8.293a1 1 0 0 1 1.414 0L12 14.586l6.293-6.293a1 1 0 1 1 1.414 1.414l-7 7a1 1 0 0 1-1.414 0l-7-7a1 1 0 0 1 0-1.414Z" clip-rule="evenodd"></path></svg>', 1, Calendar.NAV_PREVIOUS_YEAR, "previousYear");
-      this._drawButtonCell(row, '&#x2039;<svg xmlns="http://www.w3.org/2000/svg" fill="currentColor" viewBox="0 0 24 24" class="w-32 h-32"><path fill-rule="evenodd" d="M4.293 8.293a1 1 0 0 1 1.414 0L12 14.586l6.293-6.293a1 1 0 1 1 1.414 1.414l-7 7a1 1 0 0 1-1.414 0l-7-7a1 1 0 0 1 0-1.414Z" clip-rule="evenodd"></path></svg>', 1, Calendar.NAV_PREVIOUS_MONTH, "previousMonth");
+      this._drawButtonCell(row, '<span class="calendar-arrow">&#x00ab;<svg xmlns="http://www.w3.org/2000/svg" fill="currentColor" viewBox="0 0 24 24" class="w-32 h-32"><path fill-rule="evenodd" d="M4.293 8.293a1 1 0 0 1 1.414 0L12 14.586l6.293-6.293a1 1 0 1 1 1.414 1.414l-7 7a1 1 0 0 1-1.414 0l-7-7a1 1 0 0 1 0-1.414Z" clip-rule="evenodd"></path></svg></span>', 1, Calendar.NAV_PREVIOUS_YEAR, "previousYear", 'Previous Year');
+      this._drawButtonCell(row, '<span class="calendar-arrow">&#x2039;<svg xmlns="http://www.w3.org/2000/svg" fill="currentColor" viewBox="0 0 24 24" class="w-32 h-32"><path fill-rule="evenodd" d="M4.293 8.293a1 1 0 0 1 1.414 0L12 14.586l6.293-6.293a1 1 0 1 1 1.414 1.414l-7 7a1 1 0 0 1-1.414 0l-7-7a1 1 0 0 1 0-1.414Z" clip-rule="evenodd"></path></svg></span>', 1, Calendar.NAV_PREVIOUS_MONTH, "previousMonth", 'Previous Month');
       this._drawButtonCell(row, Calendar.TODAY, 3, Calendar.NAV_TODAY, "todayButton");
-      this._drawButtonCell(row, '&#x203a;<svg xmlns="http://www.w3.org/2000/svg" fill="currentColor" viewBox="0 0 24 24" class="w-32 h-32"><path fill-rule="evenodd" d="M11.293 7.293a1 1 0 0 1 1.414 0l7 7a1 1 0 0 1-1.414 1.414L12 9.414l-6.293 6.293a1 1 0 0 1-1.414-1.414l7-7Z" clip-rule="evenodd"></path></svg>', 1, Calendar.NAV_NEXT_MONTH, "nextMonth");
-      this._drawButtonCell(row, '&#x00bb;<svg xmlns="http://www.w3.org/2000/svg" fill="currentColor" viewBox="0 0 24 24" class="w-32 h-32"><path fill-rule="evenodd" d="M11.293 7.293a1 1 0 0 1 1.414 0l7 7a1 1 0 0 1-1.414 1.414L12 9.414l-6.293 6.293a1 1 0 0 1-1.414-1.414l7-7Z" clip-rule="evenodd"></path></svg>', 1, Calendar.NAV_NEXT_YEAR, "nextYear");
+      this._drawButtonCell(row, '<span class="calendar-arrow">&#x203a;<svg xmlns="http://www.w3.org/2000/svg" fill="currentColor" viewBox="0 0 24 24" class="w-32 h-32"><path fill-rule="evenodd" d="M11.293 7.293a1 1 0 0 1 1.414 0l7 7a1 1 0 0 1-1.414 1.414L12 9.414l-6.293 6.293a1 1 0 0 1-1.414-1.414l7-7Z" clip-rule="evenodd"></path></svg></span>', 1, Calendar.NAV_NEXT_MONTH, "nextMonth", 'Next Month');
+      this._drawButtonCell(row, '<span class="calendar-arrow">&#x00bb;<svg xmlns="http://www.w3.org/2000/svg" fill="currentColor" viewBox="0 0 24 24" class="w-32 h-32"><path fill-rule="evenodd" d="M11.293 7.293a1 1 0 0 1 1.414 0l7 7a1 1 0 0 1-1.414 1.414L12 9.414l-6.293 6.293a1 1 0 0 1-1.414-1.414l7-7Z" clip-rule="evenodd"></path></svg></span>', 1, Calendar.NAV_NEXT_YEAR, "nextYear", 'Next Year');
       table && table.addClassName('calendar-new-header-withSVG');
     } else {
-      this._drawButtonCell(row, '&#x00ab;', 1, Calendar.NAV_PREVIOUS_YEAR, "previousYear", 'Previous Year');
-      this._drawButtonCell(row, '&#x2039;', 1, Calendar.NAV_PREVIOUS_MONTH, "previousMonth", 'Previous Month');
+      this._drawButtonCell(row, '<span class="calendar-arrow">&#x00ab;</span>', 1, Calendar.NAV_PREVIOUS_YEAR, "previousYear", 'Previous Year');
+      this._drawButtonCell(row, '<span class="calendar-arrow">&#x2039;</span>', 1, Calendar.NAV_PREVIOUS_MONTH, "previousMonth", 'Previous Month');
       this._drawButtonCell(row, Calendar.TODAY, 3, Calendar.NAV_TODAY, "todayButton", 'Today');
-      this._drawButtonCell(row, '&#x203a;', 1, Calendar.NAV_NEXT_MONTH, "nextMonth", 'Next Month');
-      this._drawButtonCell(row, '&#x00bb;', 1, Calendar.NAV_NEXT_YEAR, "nextYear", 'Next Year');
+      this._drawButtonCell(row, '<span class="calendar-arrow">&#x203a;</span>', 1, Calendar.NAV_NEXT_MONTH, "nextMonth", 'Next Month');
+      this._drawButtonCell(row, '<span class="calendar-arrow">&#x00bb;</span>', 1, Calendar.NAV_NEXT_YEAR, "nextYear", 'Next Year');
     }
 
     thead.appendChild(row);
 
     // Day Names
-    row = new Element('tr');
+    row = document.createElement('tr');
 
     var startDay = (this.startOnMonday)?1:0;
     var endDay = (this.startOnMonday)?7:6;
 
     for (var i = startDay; i <= endDay; ++i) {
 
-      cell = new Element('th', { scope: 'col' });
-      var shortNameSpan = new Element('span', { 'aria-hidden': true }).update(Calendar.SHORT_DAY_NAMES[i]);
-      var longNameSpan = new Element('span', { style: 'position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); border: 0;' }).update(Calendar.DAY_NAMES[i]);
+      cell = document.createElement('th');
+      cell.setAttribute('scope', 'col');
+      const shortNameSpan = document.createElement('span');
+      shortNameSpan.setAttribute('aria-hidden', 'true');
+      shortNameSpan.textContent = Calendar.SHORT_DAY_NAMES[i];
+      const longNameSpan = document.createElement('span');
+      longNameSpan.setAttribute('style', 'position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); border: 0;');
+      longNameSpan.textContent = Calendar.DAY_NAMES[i];
       cell.appendChild(shortNameSpan);
       cell.appendChild(longNameSpan);
-      
+
       if (i === startDay || i == endDay){
-        cell.addClassName('weekend');          
+        cell.classList.add('weekend');
       }
       row.appendChild(cell);
     }
@@ -1116,8 +1207,8 @@ Calendar.prototype = {
       row.addClassName('days');
       row.setAttribute('role', 'row');
       for (var j = 7; j > 0; --j) {
-        cell = row.appendChild(new Element('td', { tabindex: -1, 'aria-selected': false }));  
-        cell.calendar = this;
+        cell = row.appendChild(new Element('td', { tabindex: -1, 'aria-selected': false }));
+        cell.addEventListener('click', this.onDayClick);
       }
     }
 
@@ -1131,6 +1222,8 @@ Calendar.prototype = {
     this.container.setAttribute('tabindex', -1);
     this.container.setAttribute('aria-label', 'Choose Date');
     this.container.addClassName('calendar');
+    this.container.addEventListener('keydown', this.onContainerKeydown);
+    this.container.addEventListener('mousedown', this.onContainerMouseDown);
   
     if (this.isPopup) {
       this.container.setStyle({ position: 'absolute', display: 'none' });
@@ -1139,14 +1232,27 @@ Calendar.prototype = {
     if(isExtended) {
       this.container.addClassName('extended');
     }
-    this.container.appendChild(table);
+    // NVDA stays in browse mode on a grid inside a dialog, so arrow keys never reach the days.
+    // Scoped to the grid so the header controls keep their normal reading.
+    const gridApplication = document.createElement('div');
+    gridApplication.setAttribute('role', 'application');
+    gridApplication.setAttribute('aria-label', 'Calendar');
+    gridApplication.appendChild(table);
+    this.container.appendChild(gridApplication);
+    this.container.appendChild(this.createKeyboardHint());
 
     // Initialize Calendar
     this.update(this.date);
 
-    // Observe the container for mousedown events
-    Event.observe(this.container, 'mousedown', Calendar.handleMouseDownEvent);
+    // Close the calendar on Escape key press
+    this.container.addEventListener('keydown', event => {
+      if (event.key !== 'Escape') return;
 
+      this.callCloseHandler();
+      event.preventDefault();
+      event.stopPropagation();
+    });
+  
     // Append to parent element
     parent.appendChild(this.container);
   },
@@ -1158,12 +1264,13 @@ Calendar.prototype = {
     if (colSpan > 1) {
       td.colSpan = colSpan;
     }
+    cell.type         = 'button';
     cell.className    = 'button' + (extraClass ? " " + extraClass : "");
-    cell.calendar     = this;
     cell.navAction    = navAction;
     cell.innerHTML    = text;
-    cell.ariaLabel    = ariaLabel;
+    if (ariaLabel) cell.setAttribute('aria-label', ariaLabel);
     cell.unselectable = 'on'; // IE
+    cell.addEventListener('click', this.onNavigationClick);
     td.appendChild(cell)
     parent.appendChild(td);
     return td;
@@ -1176,7 +1283,6 @@ Calendar.prototype = {
         cell.colSpan = colSpan;
     }
     cell.className    = 'button' + (extraClass ? " " + extraClass : "");
-    cell.calendar     = this;
     cell.navAction    = navAction;
     cell.innerHTML    = text;
     cell.unselectable = 'on'; // IE
@@ -1191,107 +1297,350 @@ Calendar.prototype = {
   //------------------------------------------------------------------------------
 
   // Calls the Select Handler (if defined)
-  callSelectHandler: function()
-  {
-    if (this.selectHandler){
-      this.selectHandler(this, this.date.print(this.dateFormat));
-      var isNewTheme = this.container.getAttribute('data-version') === 'v2';
-      if (isNewTheme) {
-        handlePopupUI(this);
+  callSelectHandler: function() {
+    this.setSelectedDate(this.date);
+    this.selectHandler?.(this, this.date.print(this.dateFormat));
+
+    if (this.container.getAttribute('data-version') === 'v2') handlePopupUI(this);
+
+    if (!this.triggerElement) return;
+
+    // Update the trigger elements aria-label property to the new value
+    const ariaLabelDate = !isNaN(this.date) ? 'Change date, ' + this.date.toLocaleDateString('en-US', {
+      weekday: 'long',
+      year: 'numeric',
+      month: 'long',
+      day: 'numeric'
+    }) : 'Choose Date';
+
+    this.triggerElement.setAttribute('aria-label', ariaLabelDate);
+  },
+
+  /**
+   * Shared interaction pipeline for both pointer and keyboard entry points.
+   * First runs the callers' action, then runs the common select/close/focus side effects once.
+   */
+  runInteraction: function(options) {
+    const event = options.event;
+    const element = options.element || event?.currentTarget;
+    const key = typeof options.key === 'undefined' ? event?.key : options.key;
+
+    if (!element) return false;
+
+    this.setTranslatedMonths(this.id);
+
+    if (element.hasClassName("unselectable")) return false;
+
+    // Each caller owns only its date math. Selection side effects stay centralized here.
+    const result = options.action() || {};
+
+    // Update the selection if the date changed
+    if (result?.isNewDate) this.callSelectHandler();
+
+    if (key === ' ') {
+      // Space keeps the popup open, so restore focus to the day button instead of closing.
+      setTimeout(() => this.focusedDay?.focus(), 0);
+    } else if (result.shouldClose || (options.closeOnEnter && key === 'Enter')) {
+      // Close the calendar and re-focus the trigger element
+      this.callCloseHandler();
+    }
+
+    event.preventDefault();
+    event.stopPropagation();
+  },
+
+  /**
+   * Calls the Close Handler (if defined) and refocuses the trigger element.
+   */
+  callCloseHandler: function() {
+    this.closeHandler?.(this);
+
+    // Closing always returns focus to the trigger so individual handlers do not manage it themselves.
+    this.triggerElement?.focus();
+  },
+
+  /**
+   * Applies a day-cell selection to the calendar state. Selecting an adjacent-month day redraws
+   * into that month but intentionally keeps the popup open. This is defined by the `otherDay` className
+   */
+  handleDaySelection: function(cell) {
+    if (this.currentDateElement !== cell) {
+      this.currentDateElement?.classList.remove("selected");
+      this.currentDateElement = cell;
+      this.currentDateElement.classList.add("selected");
+    }
+
+    // Update stored date
+    this.date.setDateOnly(cell.date);
+    const shouldClose = !cell.hasClassName('otherDay');
+
+    // Update the calendar if we're not closing it
+    if (!shouldClose) this.update(this.date);
+
+    return { isNewDate: true, shouldClose };
+  },
+
+  /**
+   * Keeps a single day button in the tab order (roving tabindex).
+   */
+  setFocusedDay: function(button) {
+    if (this.focusedDay === button) return;
+
+    // Cleanup tabindex of the previously focused day cell
+    this.focusedDay?.setAttribute('tabindex', -1);
+
+    // Update the focused day cell
+    this.focusedDay = button;
+    this.focusedDay.setAttribute('tabindex', 0);
+  },
+
+  //------------------------------------------------------------------------------
+  // Calendar Bound Event Methods
+  //------------------------------------------------------------------------------
+  /**
+   * When autoCalendar opens from the input, keep that input focused while users click
+   * day cells or header buttons so the input blur handler cannot close the popup first.
+   */
+  onContainerMouseDown: function(event) {
+    if (document.activeElement !== this.triggerInputElement) return;
+
+    const isDayCell = event.target.closest?.('tbody td');
+    const isHeaderButton = event.target.closest?.('button');
+
+    if (!isDayCell && !isHeaderButton) return;
+
+    event.preventDefault();
+  },
+
+  /**
+   * Handles the `keydown` event on the container.
+   * Specifically, it manages focus traversal with the Tab key,
+   * ensuring circular navigation between focusable elements within the calendar.
+   */
+  onContainerKeydown: function(event) {
+    if (event.key !== 'Tab') return;
+
+    // Get the list of tabbable elements
+    const elements = [
+      // The currently focusable day element
+      this.focusedDay?.isConnected ? this.focusedDay : null,
+      // Focusable Header elements
+      ...this.container.querySelectorAll('.calendar-new-header select, .calendar-new-header button')
+    ].filter(Boolean);
+
+    // Ensure the active focus is already on one of these elements
+    if (!elements.includes(document.activeElement)) return;
+
+    // Get the index of the next tabbable element; the modulus operator ensures we loop back to the start
+    const index = (elements.indexOf(document.activeElement) + (event.shiftKey ? -1 : 1) + elements.length) % elements.length;
+
+    event.preventDefault();
+    event.stopPropagation();
+    elements[index]?.focus();
+  },
+
+  /**
+   * Click handler for day cells, selects the targeted date
+   */
+  onDayClick: function(event) {
+    this.runInteraction({ event, action: () => this.handleDaySelection(event.currentTarget) });
+  },
+
+  /**
+   * Day-grid keyboard behavior lives here so that arrow navigation stays independent of header
+   * controls. The switch will early return if the displayed date won't update.
+   */
+  onDayKeydown: function(event) {
+    const cell = event.currentTarget.closest('td');
+    let targetDate = null;
+
+    switch (event.key) {
+      // Selects the currently focused day with the keyboard
+      case 'Enter':
+      case ' ':
+        this.runInteraction({
+          event,
+          element: cell,
+          closeOnEnter: true,
+          action: () => this.handleDaySelection(cell),
+        });
+        return;
+
+      // These keys move through calendar dates, not button positions, so redraws still land on the correct day.
+      case 'ArrowRight':
+        targetDate = new Date(cell.date);
+        targetDate.setDate(cell.date.getDate() + 1);
+        break;
+
+      case 'ArrowLeft':
+        targetDate = new Date(cell.date);
+        targetDate.setDate(targetDate.getDate() - 1);
+        break;
+
+      case 'ArrowDown':
+        targetDate = new Date(cell.date);
+        targetDate.setDate(targetDate.getDate() + 7);
+        break;
+
+      case 'ArrowUp':
+        targetDate = new Date(cell.date);
+        targetDate.setDate(targetDate.getDate() - 7);
+        break;
+
+      case 'Home':
+        targetDate = this.getWeekBoundaryDate(cell.date, 'start');
+        break;
+
+      case 'End':
+        targetDate = this.getWeekBoundaryDate(cell.date, 'end');
+        break;
+
+      case 'PageUp':
+        targetDate = this.getDateForNavigationAction(event.shiftKey ? Calendar.NAV_PREVIOUS_YEAR : Calendar.NAV_PREVIOUS_MONTH);
+        break;
+
+      case 'PageDown':
+        targetDate = this.getDateForNavigationAction(event.shiftKey ? Calendar.NAV_NEXT_YEAR : Calendar.NAV_NEXT_MONTH);
+        break;
+
+      default: return;
+    }
+
+    this.moveFocusToDate(targetDate);
+
+    // Prevent page scroll and keep the keypress inside the date grid when the calendar handled it.
+    event.preventDefault();
+    event.stopPropagation();
+  },
+
+  /**
+   * Click event-handler for header month/year navigation buttons.
+   */
+  onNavigationClick: function(event) {
+    this.runInteraction({ event, action: () => this.handleNavigationSelection(event.currentTarget) });
+  },
+
+  /**
+   * Applies header navigation and returns options for the shared interaction pipeline.
+   */
+  handleNavigationSelection: function(button) {
+    let isNewDate = false;
+
+    const date = this.getDateForNavigationAction(button.navAction);
+
+    const shouldClose = button.navAction === Calendar.NAV_TODAY && date.equalsTo(this.date);
+
+    if (!date.equalsTo(this.date)) {
+      this.setDate(date);
+      isNewDate = true;
+    } else if (shouldClose) {
+      isNewDate = true;
+    }
+
+    this.checkPastAndFuture();
+
+    return { isNewDate, shouldClose };
+  },
+
+  /**
+   * Home/End move to the first or last visible day in the current week, respecting Monday-start calendars.
+   */
+  getWeekBoundaryDate: function(date, boundary) {
+    const targetDate = new Date(date);
+    const startOfWeek = this.startOnMonday ? 1 : 0;
+    const currentDay = targetDate.getDay();
+    const offset = boundary === 'start'
+      ? (currentDay - startOfWeek + 7) % 7
+      : (startOfWeek + 6 - currentDay + 7) % 7;
+
+    targetDate.setDate(targetDate.getDate() + (boundary === 'start' ? -offset : offset));
+    return targetDate;
+  },
+
+  /**
+   * Returns a new date object for the given navigation action.
+   * Centralizes month/year date math so header buttons and keyboard paging stay behaviorally aligned.
+   */
+  getDateForNavigationAction: function(navAction) {
+    const date = new Date(this.date);
+
+    switch (navAction) {
+      // Step whole years while preserving the current month/day when possible.
+      case Calendar.NAV_PREVIOUS_YEAR: {
+        const year = date.getFullYear();
+
+        if (year > this.minYear) date.setFullYear(year - 1);
+        break;
+      }
+
+      // Step whole months, clamping late-month days like Mar 31 -> Feb 29/28.
+      case Calendar.NAV_PREVIOUS_MONTH: {
+        const year = date.getFullYear();
+        const month = date.getMonth();
+
+        if (month > 0) this.setDateMonth(date, month - 1);
+
+        else if (year > this.minYear) {
+          date.setFullYear(year - 1);
+          this.setDateMonth(date, 11);
+        }
+        break;
+      }
+
+      // Jump back to today without changing the shared select/close flow above this helper.
+      case Calendar.NAV_TODAY: {
+        date.setDateOnly(new Date());
+        break;
+      }
+
+      // Step whole months, clamping late-month days like Jan 31 -> Feb 29/28.
+      case Calendar.NAV_NEXT_MONTH: {
+        const year = date.getFullYear();
+        const month = date.getMonth();
+
+        if (month < 11) this.setDateMonth(date, month + 1);
+
+        else if (year < this.maxYear) {
+          date.setFullYear(year + 1);
+          this.setDateMonth(date, 0);
+        }
+        break;
+      }
+
+      // Step whole years while preserving the current month/day when possible.
+      case Calendar.NAV_NEXT_YEAR: {
+        const year = date.getFullYear();
+
+        if (year < this.maxYear) date.setFullYear(year + 1);
+        break;
       }
     }
+
+    return date;
   },
 
-  // Calls the Close Handler (if defined)
-  callCloseHandler: function()
-  {
-    if (this.closeHandler){
-      this.closeHandler(this);        
-    }
-  },
+  /**
+   * Clamp the day before switching months so invalid dates roll to the last valid day.
+   */
+  setDateMonth: function(date, month) {
+    const day = date.getDate();
+    const max = date.getMonthDays(month);
 
+    if (day > max) date.setDate(max);
+
+    date.setMonth(month);
+  },
 
 
   //------------------------------------------------------------------------------
   // Calendar Display Functions
   //------------------------------------------------------------------------------
-
-  // Handle Keyboard Events
-  handleDayKeydown: function(e) {
-    var activeDay = document.activeElement.getAttribute('data-date');
-    var calendarNode = this.container;
-    var isButtonActiveElement = document.activeElement.closest('.calendar-new-header') ? document.activeElement : false;
-
-    var days = calendarNode.querySelectorAll('.days td:not(.unslectable) button');
-    var index =  Array.from(days).findIndex(d => d.getAttribute('data-date') === activeDay); 
-
-    if (!calendarNode || !this.triggerElement) {
-      return;
-    }
-
-    if (e.key === 'Escape') {
-      this.triggerElement.focus();
-      this.hide();
-      return;
-    }
-
-    if (e.key ===  'Tab' && !e.shiftKey && calendarNode && activeDay) {
-      calendarNode.focus();
-    }
-    
-    if (e.shiftKey && e.key === 'Tab') {
-      const previousMonthNode = calendarNode.querySelector('.previousMonth');
-      const nextYearNode = calendarNode.querySelector('.nextYear');
-
-      if (document.activeElement === previousMonthNode && this.currentDateElement) {
-        setTimeout(() => {
-          this.currentDateElement.focus();
-        }, 0);
-      }
-
-      if (activeDay) {
-        e.preventDefault();
-        nextYearNode.focus();
-      }
-    }
-    
-    if (e.key === 'Enter' || e.key === ' ') {
-      if (activeDay && e.key === 'Enter') {
-        this.triggerElement.focus();
-        this.hide();
-      }
-    
-      e.target = e.target.closest('td');
-      Calendar.handleMouseUpEvent(e, e.key);
-  
-      if (isButtonActiveElement) {
-        isButtonActiveElement.focus();
-      }
-    }
-
-    // day navigation with arrow keys
-    var keyMap = {
-      ArrowRight: [index + 1, 0],
-      ArrowDown: [index + 7, 0],
-      ArrowLeft: [index - 1, days.length - 1],
-      ArrowUp: [index - 7, days.length - 1],
-    };
-
-    if (!keyMap[e.key] || !activeDay) return;
-  
-    var key = keyMap[e.key];
-    var nextDay = key[0];
-    var defaultDay = key[1];
-    days[nextDay] ? days[nextDay].focus() : days[defaultDay].focus();
-  },
-
   makeAccessible: function() {
     this.container.setAttribute('aria-hidden', false);
     if (this.triggerElement) {
       this.triggerElement.setAttribute('aria-expanded', true);
     }
     this.update(this.date);
-    document.addEventListener('keydown', this.handleDayKeydown)
   },
 
   // Shows the Calendar
@@ -1299,7 +1648,9 @@ Calendar.prototype = {
   {
     // this.create();
     this.container.show();
-    this.handleDayKeydown = this.handleDayKeydown.bind(this);
+    // Every open path ends here (trigger button, auto-open on input focus, orientation change).
+    this.restoreSelectedDate();
+    this.describeNextFocus = true;
     this.makeAccessible = this.makeAccessible.bind(this);
     
     this.makeAccessible();
@@ -1326,15 +1677,29 @@ Calendar.prototype = {
       firstElement = element; 
     }
 
-    var firstPos = Position.cumulativeOffset(firstElement);
+    if (element.tagName === 'INPUT') {
+      this.triggerInputElement = element;
+    } else if (firstElement?.tagName === 'INPUT') {
+      this.triggerInputElement = firstElement;
+    }
+
+    var firstPos = getCumulativeOffset(firstElement);
     var x = firstPos[0] + 40;
-    var y = firstPos[1] + 100 + firstElement.getHeight();
+    var y = firstPos[1] + 100 + getHeight(firstElement);
+
+    var isRTL = !!firstElement.closest('[data-form-direction="rtl"]');
+    var right = firstPos[0] + firstElement.offsetWidth - 40;
 
     if(element.id.match(/_pick$/)) {
-      var elPos = Position.cumulativeOffset(element);
+      var elPos = getCumulativeOffset(element);
       var elX = elPos[0] - 140;
       if(elX > x) x = elX;
-      y = elPos[1] + 100 + element.getHeight();
+      right = Math.min(right, elPos[0] + element.offsetWidth + 140);
+      y = elPos[1] + 100 + getHeight(element);
+    }
+    if (isRTL) {
+      this.show();
+      x = right - this.container.offsetWidth;
     }
     this.showAt(x, y);
   },
@@ -1347,7 +1712,6 @@ Calendar.prototype = {
       Event.stopObserving(document, 'touchstart', Calendar._checkCalendar);
     }
 
-    document.removeEventListener('keydown', this.handleDayKeydown);
     this.container.hide();
     this.container.setAttribute('aria-hidden', true);
     if (this.triggerElement) {
@@ -1369,6 +1733,8 @@ Calendar.prototype = {
       format = this.dateFormat;        
     }
     this.setDate(Date.parseDate(str, format));
+    // An empty field has no committed date, even though the grid still opens on today.
+    this.setSelectedDate(str ? this.date : null);
   },
 
 

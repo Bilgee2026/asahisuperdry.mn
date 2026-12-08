@@ -617,7 +617,9 @@ Object.extend(String.prototype, (function() {
   }
 
   function stripTags(separator) {
-    return this.replace(/<\w+(\s+("[^"]*"|'[^']*'|[^>])+)?>|<\/\w+>/gi, separator || '');
+    // Alternatives are mutually exclusive (a lone quote only matches when it has no closing pair)
+    // so unclosed quotes cannot cause exponential backtracking (ReDoS).
+    return this.replace(/<\w+(?:\s(?:"[^"]*"|'[^']*'|"(?![^"]*")|'(?![^']*')|[^>"'])+)?>|<\/\w+>/gi, separator || '');
   }
 
   function stripScripts() {
@@ -1776,8 +1778,6 @@ Ajax.Request = Class.create(Ajax.Base, {
 
   setRequestHeaders: function() {
     var headers = {
-      'X-Requested-With': 'XMLHttpRequest',
-      'X-Prototype-Version': Prototype.Version,
       'Accept': 'text/javascript, text/html, application/xml, text/xml, */*'
     };
 
@@ -5888,7 +5888,7 @@ Form.EventObserver = Class.create(Abstract.EventObserver, {
     window.attachEvent('onunload', _destroyCache);
 
   if (Prototype.Browser.WebKit)
-    window.addEventListener('unload', Prototype.emptyFunction, false);
+    window.addEventListener('beforeunload', Prototype.emptyFunction, false);
 
 
   var _getDOMEventName = Prototype.K,
